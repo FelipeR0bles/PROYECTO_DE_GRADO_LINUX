@@ -1,0 +1,405 @@
+#include <iostream>
+#include <fstream>
+#include <string>
+#include <vector>
+#include <map>
+#include <ctime>
+#include <sstream>
+#include <iomanip>
+#include <algorithm>
+#include <filesystem>  // Requiere C++17 para manejo de archivos
+
+namespace fs = std::filesystem;
+
+// ============================================================================
+// CLASE: Usuario
+// Representa a un usuario del sistema educativo
+// ============================================================================
+class Usuario {
+private:
+    std::string nombre;
+    std::string contrasena;
+    std::string rol;  // "estudiante", "docente", "admin"
+    bool activo;
+
+public:
+    Usuario(std::string nom, std::string pass, std::string r)
+        : nombre(nom), contrasena(pass), rol(r), activo(true) {}
+
+    std::string getNombre() const { return nombre; }
+    std::string getRol() const { return rol; }
+    bool isActivo() const { return activo; }
+    void desactivar() { activo = false; }
+
+    bool autenticar(std::string pass) const {
+        return contrasena == pass && activo;
+    }
+
+    // Mostrar información del usuario (sin contraseña)
+    void mostrarInfo() const {
+        std::cout << "  Usuario: " << nombre
+                  << " | Rol: " << rol
+                  << " | Estado: " << (activo ? "Activo" : "Inactivo")
+                  << std::endl;
+    }
+};
+
+// ============================================================================
+// CLASE: GestorUsuarios
+// Administra el directorio de usuarios (control de acceso)
+// ============================================================================
+class GestorUsuarios {
+private:
+    std::map<std::string, Usuario> usuarios;
+    const std::string archivoUsuarios = "usuarios.dat";
+
+    // Cargar usuarios desde archivo (persistencia)
+    void cargarUsuarios() {
+        if (!fs::exists(archivoUsuarios)) return;
+
+        std::ifstream archivo(archivoUsuarios);
+        std::string nom, pass, rol;
+        bool activo;
+        
+        while (archivo >> nom >> pass >> rol >> activo) {
+            Usuario u(nom, pass, rol);
+            if (!activo) u.desactivar();
+            usuarios[nom] = u;
+        }
+        archivo.close();
+    }
+
+    // Guardar usuarios en archivo
+    void guardarUsuarios() {
+        std::ofstream archivo(archivoUsuarios);
+        for (const auto& par : usuarios) {
+            const Usuario& u = par.second;
+            archivo << u.getNombre() << " "
+                    << "dummy" << " "  // En entorno real se encriptaría
+                    << u.getRol() << " "
+                    << u.isActivo() << std::endl;
+        }
+        archivo.close();
+    }
+
+public:
+    GestorUsuarios() {
+        cargarUsuarios();
+        // Usuario administrador por defecto si no hay ninguno
+        if (usuarios.empty()) {
+            registrarUsuario("admin", "admin123", "admin");
+            std::cout << "[SISTEMA] Usuario admin creado por defecto." << std::endl;
+        }
+    }
+
+    ~GestorUsuarios() {
+        guardarUsuarios();
+    }
+
+    bool registrarUsuario(std::string nombre, std::string contrasena, std::string rol) {
+        if (usuarios.find(nombre) != usuarios.end()) {
+            std::cout << "[ERROR] El usuario '" << nombre << "' ya existe." << std::endl;
+            return false;
+        }
+        Usuario nuevo(nombre, contrasena, rol);
+        usuarios[nombre] = nuevo;
+        std::cout << "[OK] Usuario '" << nombre << "' registrado como " << rol << "." << std::endl;
+        guardarUsuarios();
+        return true;
+    }
+
+    Usuario* autenticarUsuario(std::string nombre, std::string contrasena) {
+        auto it = usuarios.find(nombre);
+        if (it != usuarios.end() && it->second.autenticar(contrasena)) {
+            std::cout << "[OK] Bienvenido " << nombre << " (" << it->second.getRol() << ")" << std::endl;
+            return &(it->second);
+        }
+        std::cout << "[ERROR] Credenciales inválidas o usuario inactivo." << std::endl;
+        return nullptr;
+    }
+
+    void listarUsuarios() const {
+        std::cout << "\n=== DIRECTORIO DE USUARIOS ===" << std::endl;
+        for (const auto& par : usuarios) {
+            par.second.mostrarInfo();
+        }
+    }
+
+    bool desactivarUsuario(std::string nombre) {
+        auto it = usuarios.find(nombre);
+        if (it != usuarios.end()) {
+            it->second.desactivar();
+            std::cout << "[OK] Usuario '" << nombre << "' desactivado." << std::endl;
+            guardarUsuarios();
+            return true;
+        }
+        std::cout << "[ERROR] Usuario no encontrado." << std::endl;
+        return false;
+    }
+};
+
+// ============================================================================
+// CLASE: GestorRespaldo
+// Realiza copias de seguridad automáticas
+// ============================================================================
+class GestorRespaldo {
+private:
+    const std::string directorioOriginal = "./datos_educativos";
+    const std::string directorioRespaldo = "./respaldos";
+
+    // Crear directorios si no existen
+    void asegurarDirectorios() {
+        if (!fs::exists(directorioOriginal))
+            fs::create_directory(directorioOriginal);
+        if (!fs::exists(directorioRespaldo))
+            fs::create_directory(directorioRespaldo);
+    }
+
+    // Obtener timestamp para nombre de respaldo único
+    std::string obtenerTimestamp() {
+        auto t = std::time(nullptr);
+        auto tm = *std::localtime(&t);
+        std::ostringstream oss;
+        oss << std::put_time(&tm, "%Y%m%d_%H%M%S");
+        return oss.str();
+    }
+
+public:
+    GestorRespaldo() {
+        asegurarDirectorios();
+    }
+
+    // Crear un archivo de ejemplo en datos_educativos para demostrar respaldo
+    void crearArchivoEjemplo(std::string nombre, std::string contenido) {
+        std::string ruta = directorioOriginal + "/" + nombre;
+        std::ofstream archivo(ruta);
+        archivo << contenido;
+        archivo.close();
+        std::cout << "[OK] Archivo ejemplo creado: " << ruta << std::endl;
+    }
+
+    // Realizar respaldo completo
+    bool realizarRespaldo() {
+        std::string carpetaDestino = directorioRespaldo + "/respaldo_" + obtenerTimestamp();
+        
+        if (!fs::exists(directorioOriginal)) {
+            std::cout << "[ERROR] No hay datos para respaldar." << std::endl;
+            return false;
+        }
+
+        try {
+            fs::create_directory(carpetaDestino);
+            for (const auto& entry : fs::directory_iterator(directorioOriginal)) {
+                if (entry.is_regular_file()) {
+                    std::string destino = carpetaDestino + "/" + entry.path().filename().string();
+                    fs::copy_file(entry.path(), destino, fs::copy_options::overwrite_existing);
+                    std::cout << "  Copiado: " << entry.path().filename().string() << std::endl;
+                }
+            }
+            std::cout << "[OK] Respaldo completado en: " << carpetaDestino << std::endl;
+            
+            // Registrar respaldo en log
+            std::ofstream log("log_respaldos.txt", std::ios::app);
+            log << obtenerTimestamp() << " - Respaldo exitoso en " << carpetaDestino << std::endl;
+            log.close();
+            
+            return true;
+        } catch (const std::exception& e) {
+            std::cout << "[ERROR] Falló el respaldo: " << e.what() << std::endl;
+            return false;
+        }
+    }
+
+    void listarRespaldos() {
+        std::cout << "\n=== RESPALDOS DISPONIBLES ===" << std::endl;
+        if (!fs::exists(directorioRespaldo) || fs::is_empty(directorioRespaldo)) {
+            std::cout << "  No hay respaldos aún." << std::endl;
+            return;
+        }
+        for (const auto& entry : fs::directory_iterator(directorioRespaldo)) {
+            if (entry.is_directory()) {
+                std::cout << "  - " << entry.path().filename().string() << std::endl;
+            }
+        }
+    }
+};
+
+// ============================================================================
+// CLASE: MiniLMS
+// Sistema de Gestión de Aprendizaje muy simple (offline)
+// ============================================================================
+class MiniLMS {
+private:
+    std::map<std::string, std::string> contenidos;  // título -> contenido
+    std::vector<std::string> tareas;
+
+public:
+    MiniLMS() {
+        // Contenido educativo precargado
+        contenidos["Introduccion a Linux"] = "Linux es un sistema operativo de codigo abierto...";
+        contenidos["Comandos basicos"] = "ls, cd, pwd, mkdir, rm, cp, mv...";
+        contenidos["Virtualizacion"] = "KVM, VirtualBox, VMware permiten correr maquinas virtuales...";
+        
+        tareas.push_back("Configurar un servidor LAMP");
+        tareas.push_back("Automatizar respaldos con cron");
+    }
+
+    void verContenidos() {
+        std::cout << "\n=== CURSOS DISPONIBLES (Offline) ===" << std::endl;
+        int i = 1;
+        for (const auto& par : contenidos) {
+            std::cout << i++ << ". " << par.first << std::endl;
+        }
+    }
+
+    void verDetalleContenido(int opcion) {
+        if (opcion < 1 || opcion > static_cast<int>(contenidos.size())) {
+            std::cout << "[ERROR] Opción inválida." << std::endl;
+            return;
+        }
+        auto it = contenidos.begin();
+        std::advance(it, opcion - 1);
+        std::cout << "\n=== " << it->first << " ===" << std::endl;
+        std::cout << it->second << std::endl;
+    }
+
+    void verTareas() {
+        std::cout << "\n=== TAREAS PENDIENTES ===" << std::endl;
+        for (size_t i = 0; i < tareas.size(); ++i) {
+            std::cout << i + 1 << ". " << tareas[i] << std::endl;
+        }
+    }
+
+    void agregarTarea(std::string tarea) {
+        tareas.push_back(tarea);
+        std::cout << "[OK] Tarea agregada: " << tarea << std::endl;
+    }
+};
+
+// ============================================================================
+// FUNCIÓN PRINCIPAL
+// Interfaz de consola para el servidor educativo
+// ============================================================================
+int main() {
+    std::cout << "========================================" << std::endl;
+    std::cout << "  SERVIDOR EDUCATIVO LOCAL v1.0" << std::endl;
+    std::cout << "  Basado en principios de Linux" << std::endl;
+    std::cout << "  (Prototipo funcional - 100% offline)" << std::endl;
+    std::cout << "========================================" << std::endl;
+
+    GestorUsuarios gestorUsuarios;
+    GestorRespaldo gestorRespaldo;
+    MiniLMS sistemaLMS;
+
+    // Crear archivos de ejemplo para respaldos
+    gestorRespaldo.crearArchivoEjemplo("notas_curso.txt", "Notas del curso de Linux");
+    gestorRespaldo.crearArchivoEjemplo("horario.txt", "Lunes a Viernes 8am - 12pm");
+
+    Usuario* usuarioActual = nullptr;
+    int opcion;
+
+    do {
+        std::cout << "\n===== MENÚ PRINCIPAL =====" << std::endl;
+        if (usuarioActual == nullptr) {
+            std::cout << "1. Iniciar sesión" << std::endl;
+            std::cout << "2. Registrar nuevo usuario" << std::endl;
+            std::cout << "0. Salir" << std::endl;
+        } else {
+            std::cout << "Usuario: " << usuarioActual->getNombre() 
+                      << " | Rol: " << usuarioActual->getRol() << std::endl;
+            std::cout << "3. Ver LMS (contenidos educativos)" << std::endl;
+            std::cout << "4. Ver tareas del curso" << std::endl;
+            if (usuarioActual->getRol() == "docente" || usuarioActual->getRol() == "admin") {
+                std::cout << "5. Agregar nueva tarea (docente/admin)" << std::endl;
+            }
+            std::cout << "6. Realizar respaldo automático" << std::endl;
+            std::cout << "7. Listar respaldos disponibles" << std::endl;
+            if (usuarioActual->getRol() == "admin") {
+                std::cout << "8. Administrar usuarios (admin)" << std::endl;
+            }
+            std::cout << "9. Cerrar sesión" << std::endl;
+            std::cout << "0. Salir del sistema" << std::endl;
+        }
+        std::cout << "Opción: ";
+        std::cin >> opcion;
+
+        if (usuarioActual == nullptr) {
+            // Menú sin sesión iniciada
+            if (opcion == 1) {
+                std::string nom, pass;
+                std::cout << "Usuario: ";
+                std::cin >> nom;
+                std::cout << "Contraseña: ";
+                std::cin >> pass;
+                usuarioActual = gestorUsuarios.autenticarUsuario(nom, pass);
+            } 
+            else if (opcion == 2) {
+                std::string nom, pass, rol;
+                std::cout << "Nuevo usuario: ";
+                std::cin >> nom;
+                std::cout << "Contraseña: ";
+                std::cin >> pass;
+                std::cout << "Rol (estudiante/docente/admin): ";
+                std::cin >> rol;
+                if (rol != "estudiante" && rol != "docente" && rol != "admin") {
+                    std::cout << "[ERROR] Rol no válido." << std::endl;
+                } else {
+                    gestorUsuarios.registrarUsuario(nom, pass, rol);
+                }
+            }
+        } 
+        else {
+            // Menú con sesión iniciada
+            if (opcion == 3) {
+                sistemaLMS.verContenidos();
+                int selec;
+                std::cout << "Seleccione un contenido (0 para cancelar): ";
+                std::cin >> selec;
+                if (selec > 0) sistemaLMS.verDetalleContenido(selec);
+            }
+            else if (opcion == 4) {
+                sistemaLMS.verTareas();
+            }
+            else if (opcion == 5 && (usuarioActual->getRol() == "docente" || usuarioActual->getRol() == "admin")) {
+                std::cin.ignore();
+                std::string tarea;
+                std::cout << "Nueva tarea: ";
+                std::getline(std::cin, tarea);
+                sistemaLMS.agregarTarea(tarea);
+            }
+            else if (opcion == 6) {
+                gestorRespaldo.realizarRespaldo();
+            }
+            else if (opcion == 7) {
+                gestorRespaldo.listarRespaldos();
+            }
+            else if (opcion == 8 && usuarioActual->getRol() == "admin") {
+                int subop;
+                std::cout << "\n--- Admin de Usuarios ---" << std::endl;
+                std::cout << "1. Listar usuarios" << std::endl;
+                std::cout << "2. Desactivar usuario" << std::endl;
+                std::cout << "Opción: ";
+                std::cin >> subop;
+                if (subop == 1) {
+                    gestorUsuarios.listarUsuarios();
+                } else if (subop == 2) {
+                    std::string nom;
+                    std::cout << "Usuario a desactivar: ";
+                    std::cin >> nom;
+                    if (nom == usuarioActual->getNombre()) {
+                        std::cout << "[ERROR] No puedes desactivarte a ti mismo." << std::endl;
+                    } else {
+                        gestorUsuarios.desactivarUsuario(nom);
+                    }
+                }
+            }
+            else if (opcion == 9) {
+                std::cout << "[SISTEMA] Cerrando sesión de " << usuarioActual->getNombre() << std::endl;
+                usuarioActual = nullptr;
+            }
+        }
+    } while (opcion != 0);
+
+    std::cout << "\n[SISTEMA] Servidor educativo apagado. Hasta luego." << std::endl;
+    return 0;
+}
